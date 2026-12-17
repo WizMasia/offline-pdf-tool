@@ -1,0 +1,11 @@
+{
+  "name": "offline-pdf-tool",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Standalone offline scan PDF compression and merge tools.",
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "test": "node --check src/app.js && npm run build && node --test tests/build.test.mjs"
+  },
+  "engines": { "node": ">=20" }
+}
