@@ -1,0 +1,256 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <!-- OFFLINE_CSP -->
+  <!-- THIRD_PARTY_NOTICES -->
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>오프라인 대용량 PDF 병렬 압축·분할·병합기</title>
+  <link id="app-styles" rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <div class="container">
+    <div class="card">
+      <h1>
+        <span>오프라인 대용량 PDF 병렬 압축·분할·병합기</span>
+        <span id="engineBadge" class="badge badge-warn">엔진 확인 중...</span>
+      </h1>
+      <p class="sub">
+        Web Worker + OffscreenCanvas 병렬 파이프라인으로 PDF를 고속 압축하고, 폴더 구조 유지 복제·중단 후 이어하기·CSV 리포트를 지원합니다.
+      </p>
+
+      <div id="packagerBox" class="packager-box" style="display:none;">
+        <p>
+          <strong>폐쇄망 반입 준비:</strong> 개발용 로컬 서버에서 아래 버튼을 눌러 <strong>단일 오프라인 HTML 완성본</strong>을 생성한 뒤 폐쇄망 PC로 옮겨 사용하세요.
+        </p>
+        <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
+          <button id="btnPackageCdn" class="btn-primary">폐쇄망용 단일 HTML 생성 (자동 다운로드)</button>
+          <span id="packageStatus" style="font-size:12px; color:#1e40af;"></span>
+        </div>
+      </div>
+
+      <!-- 출력 폴더 지정 바 (File System Access API) -->
+      <div class="dir-bar">
+        <div class="dir-row">
+          <div class="dir-info">
+            <strong>자동 저장 폴더:</strong>
+            <span id="dirStatusBadge" class="badge badge-warn">미지정 (브라우저 기본 다운로드)</span>
+            <span id="dirNameText" style="color:var(--muted); font-size:12px;"></span>
+          </div>
+          <div class="dir-actions">
+            <button id="btnPickDir" class="btn-primary btn-sm" type="button">출력 폴더 선택</button>
+            <button id="btnClearDir" class="btn-secondary btn-sm" type="button" style="display:none;">폴더 해제</button>
+          </div>
+        </div>
+        <div class="dir-options-wrap">
+          <label id="skipExistingLabel" class="dir-option disabled">
+            <input id="skipExistingCheck" type="checkbox" disabled />
+            <span>출력 폴더에 같은 이름의 파일이 이미 있으면 건너뛰기 (중단 후 이어하기)</span>
+          </label>
+          <label id="copyExcludedLabel" class="dir-option disabled">
+            <input id="copyExcludedCheck" type="checkbox" disabled />
+            <span>변환 제외·절감 미미 PDF는 하위 폴더 구조를 유지해 자동저장폴더로 원본 복사</span>
+          </label>
+          <label id="copyNonPdfLabel" class="dir-option disabled">
+            <input id="copyNonPdfCheck" type="checkbox" disabled />
+            <span>폴더 내 PDF 외 일반 파일(HWP, DOCX, XLSX, 이미지 등)도 하위 폴더 구조를 유지해 함께 복사</span>
+          </label>
+          <label class="dir-option">
+            <input id="saveCsvCheck" type="checkbox" checked />
+            <span>일괄 작업 완료 시 결과 요약 리포트(CSV) 자동 저장 (엑셀 한글 호환)</span>
+          </label>
+        </div>
+      </div>
+    </div>
+
+    <div class="tabs">
+      <button class="tab-btn active" data-tab="compress">1. 폴더·다중 PDF 병렬 압축 (구조 유지)</button>
+      <button class="tab-btn" data-tab="merge">2. 수동 PDF 합치기 (무손실)</button>
+    </div>
+
+    <!-- 탭 1: 폴더·다중 병렬 압축 및 자동 분할/병합 -->
+    <div id="panel-compress" class="card tab-panel active">
+      <div id="dropzone" class="dropzone">
+        <strong>PDF 파일 또는 폴더를 통째로 여기에 끌어다 놓으세요</strong>
+        <div class="hint">하위 폴더 내 PDF와 일반 파일을 자동 탐색하며, 출력 폴더 지정 시 동일한 폴더 구조로 저장·복사됩니다.</div>
+        <div class="dropzone-btns">
+          <button id="btnPickFiles" class="btn-secondary btn-sm" type="button">PDF 파일 선택</button>
+          <button id="btnPickFolder" class="btn-primary btn-sm" type="button">폴더 통째로 선택</button>
+        </div>
+        <input id="fileInput" type="file" accept="application/pdf,.pdf" multiple style="display:none;" />
+        <input id="folderInput" type="file" webkitdirectory directory multiple style="display:none;" />
+      </div>
+
+      <div id="queueWrap" class="queue-wrap">
+        <div class="queue-summary">
+          <span id="queueSummaryText"><strong>총 0개 파일</strong></span>
+          <div style="display:flex; gap:6px; flex-wrap:wrap;">
+            <button id="btnSelectTargets" class="btn-secondary btn-sm" type="button">압축 대상만 선택</button>
+            <button id="btnSelectAll" class="btn-secondary btn-sm" type="button">전체 선택</button>
+            <button id="btnClearQueue" class="btn-secondary btn-sm" type="button">목록 비우기</button>
+          </div>
+        </div>
+        <div class="queue-table-box">
+          <table>
+            <thead>
+              <tr>
+                <th style="width:36px; text-align:center;">선택</th>
+                <th>파일명 (하위 경로)</th>
+                <th style="width:115px;">크기 / 쪽수</th>
+                <th style="width:115px;">판정</th>
+                <th>사전 분석 결과</th>
+                <th style="width:125px; text-align:center;">관리</th>
+              </tr>
+            </thead>
+            <tbody id="queueTbody"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="grid">
+        <div>
+          <label for="dpiSelect">해상도 (DPI)</label>
+          <select id="dpiSelect">
+            <option value="120">120 DPI (최대 압축 / 열람용)</option>
+            <option value="150" selected>150 DPI (표준 권장 / 문서 보관용)</option>
+            <option value="200">200 DPI (고화질 / 작은 글씨·도면)</option>
+          </select>
+        </div>
+
+        <div>
+          <label for="colorSelect">색상 및 압축 방식</label>
+          <select id="colorSelect">
+            <option value="color" selected>원본 컬러 유지 (JPEG)</option>
+            <option value="gray">회색조 Grayscale (JPEG)</option>
+            <option value="bw_flate">고대비 흑백 (1-bit Flate 무손실)</option>
+          </select>
+        </div>
+
+        <div id="qualityBox">
+          <label for="qualityRange">JPEG 품질: <span id="qualityVal">65</span>%</label>
+          <input id="qualityRange" type="range" min="35" max="90" step="5" value="65" />
+          <div class="hint">슬라이더 조절 시 아래 미리보기 화질·용량 즉시 반영</div>
+        </div>
+
+        <div id="thresholdBox" style="display:none;">
+          <label for="thresholdRange">흑백 임계값 (Threshold): <span id="thresholdVal">185</span></label>
+          <input id="thresholdRange" type="range" min="80" max="240" step="5" value="185" />
+          <div class="hint">높을수록 흐린 글씨 진하게 / 낮을수록 배경 얼룩 제거</div>
+        </div>
+
+        <div>
+          <label for="workerSelect">병렬 워커 수 (속도)</label>
+          <select id="workerSelect">
+            <option value="1">1 (단일 스레드 / 저사양·안정)</option>
+            <option value="2">2 워커 (병렬)</option>
+            <option value="4" selected>4 워커 (권장 / 고속 병렬)</option>
+            <option value="6">6 워커 (고사양 PC)</option>
+          </select>
+          <div class="hint" id="workerHint">OffscreenCanvas 멀티코어 인코딩 지원</div>
+        </div>
+
+        <div>
+          <label for="skipThreshold">자동 제외 기준 (KB / 페이지)</label>
+          <input id="skipThreshold" type="number" min="50" step="50" value="300" />
+          <div class="hint">기준 변경 시 목록의 제외 판정이 즉시 갱신됨</div>
+        </div>
+
+        <div>
+          <label for="splitSize">자동 분할 단위 (페이지)</label>
+          <input id="splitSize" type="number" min="0" step="10" value="100" placeholder="0 = 분할 안 함" />
+          <label class="inline-check">
+            <input id="autoMergeCheck" type="checkbox" checked />
+            <span>분할 압축 후 자동 병합 (최종 1개 파일로 저장)</span>
+          </label>
+        </div>
+
+        <div>
+          <label for="pageRange">작업할 페이지 범위 (선택)</label>
+          <input id="pageRange" type="text" placeholder="비워두면 전체 (예: 1-300)" />
+          <div class="hint">모든 선택 파일에 동일하게 적용됨</div>
+        </div>
+      </div>
+
+      <!-- 전 모드 실시간 1페이지 미리보기 영역 -->
+      <div id="previewCard" class="preview-card">
+        <div class="preview-header">
+          <strong style="font-size:13px;">실시간 압축 미리보기 (<span id="previewFileName">-</span>)</strong>
+          <div class="preview-ctrl">
+            <label>
+              <input id="previewZoomCheck" type="checkbox" />
+              <span>100% 원본 크기</span>
+            </label>
+            <span>페이지:</span>
+            <input id="previewPageNum" type="number" min="1" value="1" />
+            <button id="btnRefreshPreview" class="btn-secondary btn-sm" type="button">불러오기</button>
+          </div>
+        </div>
+        <div class="preview-canvas-wrap">
+          <canvas id="previewCanvas"></canvas>
+        </div>
+        <div class="preview-meta">
+          <span id="previewStatus">대기 중</span>
+          <span id="previewSizeInfo" class="preview-size-strong"></span>
+        </div>
+      </div>
+
+      <div class="actions">
+        <button id="btnStart" class="btn-primary" disabled>선택된 파일 일괄 압축 시작</button>
+        <button id="btnStop" class="btn-danger" disabled>중단</button>
+      </div>
+
+      <div id="progressWrap" class="progress-wrap">
+        <progress id="progressBar" value="0" max="100"></progress>
+        <div class="status-line">
+          <span id="statusText">대기 중</span>
+          <span id="sizeEstimate"></span>
+        </div>
+      </div>
+    </div>
+
+    <!-- 탭 2: 수동 분할 PDF 병합 -->
+    <div id="panel-merge" class="card tab-panel">
+      <div id="mergeDropzone" class="dropzone" style="cursor:pointer;">
+        <strong>합칠 PDF 파일들을 모두 끌어다 놓거나 클릭하여 선택하세요 (다중 선택 가능)</strong>
+        <div class="hint">분할 저장된 PDF들을 화질 저하 없이 하나의 파일로 병합합니다.</div>
+        <input id="mergeFileInput" type="file" accept="application/pdf,.pdf" multiple style="display:none;" />
+      </div>
+
+      <div id="mergeList" class="merge-list"></div>
+
+      <div class="grid" style="margin-top:14px;">
+        <div>
+          <label for="mergedFileName">저장할 파일명</label>
+          <input id="mergedFileName" type="text" value="병합완료_문서.pdf" />
+        </div>
+      </div>
+
+      <div class="actions">
+        <button id="btnMergeStart" class="btn-primary" disabled>PDF 합치기</button>
+        <button id="btnMergeSort" class="btn-secondary" disabled>이름순 자동 정렬</button>
+        <button id="btnMergeClear" class="btn-secondary" disabled>목록 비우기</button>
+      </div>
+
+      <div id="mergeProgressWrap" class="progress-wrap">
+        <progress id="mergeProgressBar" value="0" max="100"></progress>
+        <div class="status-line">
+          <span id="mergeStatusText">대기 중</span>
+          <span id="mergeSizeText"></span>
+        </div>
+      </div>
+    </div>
+
+    <div class="card" style="padding:14px 22px;">
+      <strong style="font-size:13px;">작업 로그</strong>
+      <div id="logBox" class="log">준비 중...</div>
+    </div>
+  </div>
+
+  <!-- 오프라인 패키징 시 엔진 Base64 데이터가 삽입되는 영역 -->
+  <script id="embedded-pdfjs" type="text/plain"></script>
+  <script id="embedded-worker" type="text/plain"></script>
+  <script id="embedded-pdflib" type="text/plain"></script>
+
+  <script id="app-script" src="./app.js"></script>
+</body>
+</html>
